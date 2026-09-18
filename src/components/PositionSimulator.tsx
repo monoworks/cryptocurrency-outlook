@@ -22,12 +22,13 @@ interface Props {
   longSetup: TradeSetup;
   shortSetup: TradeSetup;
   symbol: string;
+  resolvedCoin?: string;
   onSavePosition: (pos: Omit<SavedPosition, 'id' | 'createdAt' | 'status'>) => boolean;
   positionCount: number;
   maxPositions: number;
 }
 
-export default function PositionSimulator({ longSetup, shortSetup, symbol, onSavePosition, positionCount, maxPositions }: Props) {
+export default function PositionSimulator({ longSetup, shortSetup, symbol, resolvedCoin, onSavePosition, positionCount, maxPositions }: Props) {
   const [amount, setAmount] = useState('1000');
   const [leverage, setLeverage] = useState(1);
   const [direction, setDirection] = useState<'long' | 'short'>('long');
@@ -91,6 +92,7 @@ export default function PositionSimulator({ longSetup, shortSetup, symbol, onSav
   const handleSave = () => {
     const ok = onSavePosition({
       symbol,
+      ...(resolvedCoin ? { resolvedCoin } : {}),
       direction,
       entry,
       stopLoss,

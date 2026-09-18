@@ -322,6 +322,7 @@ export default function DashboardView({
                 longSetup={result.longSetup}
                 shortSetup={result.shortSetup}
                 symbol={currentSymbol}
+                resolvedCoin={resolvedCoin}
                 onSavePosition={addPosition}
                 positionCount={positions.length}
                 maxPositions={maxPositions}

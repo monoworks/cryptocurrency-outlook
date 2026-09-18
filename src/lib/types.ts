@@ -639,6 +639,7 @@ export type CloseReason = 'manual' | 'stop_loss' | 'take_profit' | 'timeout';
 export interface SavedPosition {
   id: string;
   symbol: string;
+  resolvedCoin?: string;
   direction: 'long' | 'short';
   entry: number;
   stopLoss: number;
@@ -652,6 +653,6 @@ export interface SavedPosition {
   closedPrice?: number;
   closedPnl?: number;
   closeReason?: CloseReason;
-  maxHoldingMs?: number;       // 推奨最大保有時間（ミリ秒）
-  tradingStyle?: TradingStyle; // トレードスタイル（スキャルピング/デイトレード/スイング）
+  maxHoldingMs?: number;
+  tradingStyle?: TradingStyle;
 }
