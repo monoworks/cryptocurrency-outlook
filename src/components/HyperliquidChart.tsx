@@ -356,18 +356,19 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
       },
     });
 
-    // Invisible anchor series to fix scale at 0-100 across all time points
+    // Anchor series using ALL candle timestamps to align logical indices with main chart
+    const allTimes = candles.map(c => ({ time: toJST(c.time) }));
     const anchorBottom = mfiChart.addSeries(LineSeries, {
       color: 'transparent', lineWidth: 1, lastValueVisible: false,
       priceLineVisible: false, crosshairMarkerVisible: false,
     });
-    anchorBottom.setData(mfiData.map(d => ({ time: d.time, value: 0 })));
+    anchorBottom.setData(allTimes.map(d => ({ ...d, value: 0 })));
 
     const anchorTop = mfiChart.addSeries(LineSeries, {
       color: 'transparent', lineWidth: 1, lastValueVisible: false,
       priceLineVisible: false, crosshairMarkerVisible: false,
     });
-    anchorTop.setData(mfiData.map(d => ({ time: d.time, value: 100 })));
+    anchorTop.setData(allTimes.map(d => ({ ...d, value: 100 })));
 
     const mfiLine = mfiChart.addSeries(LineSeries, {
       color: '#a855f7',
@@ -395,30 +396,30 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
       title: '',
     });
 
-    // Sync time scales using time-based range (not logical index)
+    // Sync time scales using logical range (anchor series ensures same index count)
     const mainChart = chartRef.current;
     if (mainChart) {
       const mainTs = mainChart.timeScale();
       const mfiTs = mfiChart.timeScale();
       let syncing = false;
 
-      mainTs.subscribeVisibleTimeRangeChange((range) => {
+      mainTs.subscribeVisibleLogicalRangeChange((range) => {
         if (syncing || !range) return;
         syncing = true;
-        try { mfiTs.setVisibleRange(range); } catch { /* ignore */ }
+        try { mfiTs.setVisibleLogicalRange(range); } catch { /* ignore */ }
         syncing = false;
       });
-      mfiTs.subscribeVisibleTimeRangeChange((range) => {
+      mfiTs.subscribeVisibleLogicalRangeChange((range) => {
         if (syncing || !range) return;
         syncing = true;
-        try { mainTs.setVisibleRange(range); } catch { /* ignore */ }
+        try { mainTs.setVisibleLogicalRange(range); } catch { /* ignore */ }
         syncing = false;
       });
 
       setTimeout(() => {
-        const range = mainTs.getVisibleRange();
+        const range = mainTs.getVisibleLogicalRange();
         if (range) {
-          try { mfiTs.setVisibleRange(range); } catch { /* ignore */ }
+          try { mfiTs.setVisibleLogicalRange(range); } catch { /* ignore */ }
         }
       }, 100);
     }
