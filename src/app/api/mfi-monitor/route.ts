@@ -1,11 +1,17 @@
 import { NextResponse } from 'next/server';
 import { getKlines, getOrderBookDepth } from '@/lib/hyperliquid';
 import { calcMfiSeries, getLatestMfi, calcRvwap, calcAtrValue } from '@/lib/mfi-calculator';
-import { detectLatestSurge } from '@/lib/mfi-surge-detector';
-import { getCurrentState, getEventLog, processSurgeEvent, tickState, resetState, dismissState, shouldNotifyCandidate } from '@/lib/mfi-state-machine';
+import { detectRecentSurges } from '@/lib/mfi-surge-detector';
+import {
+  ensureInitialized, getCurrentState, getEventLog,
+  processSurgeEvent, evaluateMfiCondition, tickState,
+  resetState, dismissState, shouldNotifyCandidate,
+} from '@/lib/mfi-state-machine';
 import { analyzeMtfConditions, calcEntrySetup } from '@/lib/mfi-mtf-analyzer';
-import { notifyMfiCandidate } from '@/lib/telegram';
-import { MfiMonitorResult, MfiSettings, DEFAULT_MFI_SETTINGS, DataQualityInfo } from '@/lib/mfi-types';
+import { notifyMfiCandidate, sendTestNotification } from '@/lib/telegram';
+import { saveSurges, loadSurges } from '@/lib/mfi-state-store';
+import { MfiMonitorResult, DEFAULT_MFI_SETTINGS, DataQualityInfo } from '@/lib/mfi-types';
+import type { MfiSettings } from '@/lib/mfi-types';
 
 const CANDLE_COUNT_15M = 100;
 const CANDLE_COUNT_5M = 100;
@@ -13,32 +19,30 @@ const CANDLE_COUNT_1M = 100;
 const MIN_CANDLES = 20;
 const STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
-let recentSurgesCache: import('@/lib/mfi-types').SurgeEvent[] = [];
-const MAX_RECENT_SURGES = 50;
-
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const action = searchParams.get('action');
 
-  if (action === 'reset') {
-    resetState();
-    recentSurgesCache = [];
-    return NextResponse.json({ ok: true, message: 'State reset' });
-  }
+  // コールドスタート時にRedisから状態を復元
+  await ensureInitialized();
 
-  if (action === 'test-notify') {
-    try {
-      const { sendTestNotification } = await import('@/lib/telegram');
-      const ok = await sendTestNotification();
-      return NextResponse.json({ ok, message: ok ? 'テスト通知を送信しました' : 'Telegram設定を確認してください' });
-    } catch (err) {
-      return NextResponse.json({ ok: false, message: String(err) }, { status: 500 });
-    }
+  if (action === 'reset') {
+    await resetState();
+    return NextResponse.json({ ok: true, message: 'State reset' });
   }
 
   if (action === 'dismiss') {
     dismissState();
     return NextResponse.json({ ok: true, message: 'State dismissed' });
+  }
+
+  if (action === 'test-notify') {
+    try {
+      const ok = await sendTestNotification();
+      return NextResponse.json({ ok, message: ok ? 'テスト通知を送信しました' : 'Telegram設定を確認してください' });
+    } catch (err) {
+      return NextResponse.json({ ok: false, message: String(err) }, { status: 500 });
+    }
   }
 
   const thresholdParam = searchParams.get('threshold');
@@ -48,6 +52,7 @@ export async function GET(request: Request) {
   };
 
   try {
+    // 15分足・5分足・1分足を並列取得
     const [candles15m, candles5m, candles1m] = await Promise.all([
       getKlines('BTC', '15m', CANDLE_COUNT_15M),
       getKlines('BTC', '5m', CANDLE_COUNT_5M),
@@ -68,15 +73,26 @@ export async function GET(request: Request) {
     const rvwap = calcRvwap(candles15m, 24);
     const latestPrice = candles15m[candles15m.length - 1].close;
 
-    const newSurge = detectLatestSurge(candles15m, recentSurgesCache, settings);
-    if (newSurge) {
-      recentSurgesCache.push(newSurge);
-      if (recentSurgesCache.length > MAX_RECENT_SURGES) {
-        recentSurgesCache = recentSurgesCache.slice(-MAX_RECENT_SURGES);
-      }
-      processSurgeEvent(newSurge, settings);
+    // 既存の急変をRedisから復元
+    let recentSurges = await loadSurges();
+
+    // 新しい急変を検出（コールドスタート対応: 有効期限内の全キャンドルをスキャン）
+    const newSurges = detectRecentSurges(candles15m, recentSurges, settings);
+    for (const surge of newSurges) {
+      await processSurgeEvent(surge, settings);
+      recentSurges.push(surge);
     }
 
+    // 有効期限切れの急変を除去
+    const windowMs = settings.watchTimeoutMinutes * 60 * 1000;
+    const now = Date.now();
+    recentSurges = recentSurges.filter((s) => now - s.candleOpenTime < windowMs);
+    await saveSurges(recentSurges);
+
+    // 急変検知とMFI判定の分離: WAIT状態なら、有効な急変＋現在のMFIで再評価
+    await evaluateMfiCondition(recentSurges, latestMfi, latestPrice, settings);
+
+    // 5分足・1分足のMTF分析
     const state = getCurrentState();
     const isWatching = state.state === 'WATCH_LONG' || state.state === 'WATCH_SHORT' || state.state === 'READY';
 
@@ -107,9 +123,10 @@ export async function GET(request: Request) {
       }
     }
 
-    tickState(latestPrice, latestMfi, settings, mtfStatus, entrySetup);
+    await tickState(latestPrice, latestMfi, settings, mtfStatus, entrySetup);
 
-    if (shouldNotifyCandidate()) {
+    // ENTRY_CANDIDATE通知（重複防止: Redis管理）
+    if (await shouldNotifyCandidate()) {
       const updatedState = getCurrentState();
       notifyMfiCandidate(updatedState).catch((err) =>
         console.error('[MFI Monitor] Telegram notification failed:', err)
@@ -118,7 +135,7 @@ export async function GET(request: Request) {
 
     const result: MfiMonitorResult = {
       currentState: getCurrentState(),
-      recentSurges: recentSurgesCache.slice(-10),
+      recentSurges: recentSurges.slice(-10),
       mfiSeries,
       latestMfi,
       latestPrice,
