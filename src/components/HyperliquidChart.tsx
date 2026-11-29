@@ -151,6 +151,7 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
       },
       rightPriceScale: {
         borderColor: '#2a2a4a',
+        minimumWidth: 80,
       },
       crosshair: {
         mode: 0,
@@ -342,6 +343,7 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
       rightPriceScale: {
         borderColor: '#2a2a4a',
         scaleMargins: { top: 0.02, bottom: 0.02 },
+        minimumWidth: 80,
       },
       crosshair: { mode: 0 },
       localization: {
