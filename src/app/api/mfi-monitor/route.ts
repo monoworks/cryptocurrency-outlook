@@ -26,6 +26,16 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: true, message: 'State reset' });
   }
 
+  if (action === 'test-notify') {
+    try {
+      const { sendTestNotification } = await import('@/lib/telegram');
+      const ok = await sendTestNotification();
+      return NextResponse.json({ ok, message: ok ? 'テスト通知を送信しました' : 'Telegram設定を確認してください' });
+    } catch (err) {
+      return NextResponse.json({ ok: false, message: String(err) }, { status: 500 });
+    }
+  }
+
   if (action === 'dismiss') {
     dismissState();
     return NextResponse.json({ ok: true, message: 'State dismissed' });

@@ -18,6 +18,15 @@ function getChatIds(): string[] {
  * Requires TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID env vars.
  * TELEGRAM_CHAT_ID can be comma-separated to send to multiple chats.
  */
+export async function sendTestNotification(): Promise<boolean> {
+  const now = new Date().toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
+  return sendMessage(
+    `<b>🔔 MFI急変監視 テスト通知</b>\n\n` +
+    `Telegram通知が正常に動作しています。\n` +
+    `送信時刻: ${now} JST`
+  );
+}
+
 async function sendMessage(text: string): Promise<boolean> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatIds = getChatIds();
