@@ -5,6 +5,7 @@ import { AnalysisResult, EconomicCalendarAnalysis, NewsArticle, WhaleActivity, S
 import PRComparison from './PRComparison';
 import PositionSimulator from './PositionSimulator';
 import PositionManager from './PositionManager';
+import MfiMonitor from './MfiMonitor';
 import NewsSection from './NewsSection';
 import HyperliquidChart from './HyperliquidChart';
 import { analyzeNews } from '@/lib/news';
@@ -322,6 +323,7 @@ export default function DashboardView({
                 longSetup={result.longSetup}
                 shortSetup={result.shortSetup}
                 symbol={currentSymbol}
+                resolvedCoin={resolvedCoin}
                 onSavePosition={addPosition}
                 positionCount={positions.length}
                 maxPositions={maxPositions}
@@ -336,7 +338,10 @@ export default function DashboardView({
         </div>
       </div>
 
-      {/* ===== Row 2: Bottom — ポジション管理 ===== */}
+      {/* ===== Row 2: MFI急変監視 ===== */}
+      <MfiMonitor />
+
+      {/* ===== Row 3: Bottom — ポジション管理 ===== */}
       <div className="grid grid-cols-1 gap-3">
         {/* Position Manager */}
         <div className="bg-gray-800 rounded-lg p-0 overflow-hidden max-h-[250px] overflow-y-auto">

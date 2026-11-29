@@ -2,6 +2,7 @@ import { OHLCV, IndicatorValues, TrendAnalysis, TrendDirection, TrendStrength, T
 
 // タイムフレームごとのスイングハイ/ロー検出パラメータ
 const SWING_LOOKBACK: Record<Timeframe, number> = {
+  '1m': 3,    // 3本 = 3分
   '5m': 5,    // 5本 = 25分
   '15m': 5,   // 5本 = 75分
   '1h': 8,    // 8本 = 8時間
@@ -13,6 +14,7 @@ const SWING_LOOKBACK: Record<Timeframe, number> = {
 // SWING_LOOKBACK * 3 では不十分な場合があるため、独立した設定を使う
 // 4H足では少なくとも10日分（60本）を見て大局的なレンジを捕捉する
 const RANGE_LOOKBACK: Record<Timeframe, number> = {
+  '1m': 60,   // 60本 = 1時間
   '5m': 48,   // 48本 = 4時間
   '15m': 32,  // 32本 = 8時間
   '1h': 48,   // 48本 = 2日
@@ -23,6 +25,7 @@ const RANGE_LOOKBACK: Record<Timeframe, number> = {
 // スイングハイ/ローの最小振幅フィルタ（タイムフレーム別）
 // この閾値未満の値動きはスイングと見なさない
 const MIN_SWING_AMPLITUDE: Record<Timeframe, number> = {
+  '1m': 0.001,   // 0.1%
   '5m': 0.003,   // 0.3%
   '15m': 0.005,  // 0.5%
   '1h': 0.01,    // 1.0%

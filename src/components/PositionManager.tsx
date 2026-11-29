@@ -70,9 +70,10 @@ interface Props {
 
 export default function PositionManager({ pendingPositions, openPositions, closedPositions, onRemove, onFill, onClose, onResetAll }: Props) {
   // Collect all symbols that need live prices (pending + open)
+  // Use resolvedCoin (e.g. "xyz:TSLA") for price lookup, fall back to symbol
   const activePositions = [...pendingPositions, ...openPositions];
-  const symbols = activePositions.map((p) => p.symbol);
-  const livePrices = useLivePrices(symbols);
+  const priceKeys = activePositions.map((p) => p.resolvedCoin || p.symbol);
+  const livePrices = useLivePrices(priceKeys);
 
   // Track which positions have already been auto-processed to avoid duplicate triggers
   const processedRef = useRef<Set<string>>(new Set());
@@ -90,7 +91,8 @@ export default function PositionManager({ pendingPositions, openPositions, close
   useEffect(() => {
     // Check pending positions for entry fill
     for (const pos of pendingPositions) {
-      const livePrice = livePrices[pos.symbol.toUpperCase()];
+      const priceKey = (pos.resolvedCoin || pos.symbol).toUpperCase();
+      const livePrice = livePrices[priceKey];
       if (livePrice == null) continue;
       if (processedRef.current.has(`fill-${pos.id}`)) continue;
 
@@ -108,7 +110,8 @@ export default function PositionManager({ pendingPositions, openPositions, close
 
     // Check open positions for SL/TP
     for (const pos of openPositions) {
-      const livePrice = livePrices[pos.symbol.toUpperCase()];
+      const priceKey2 = (pos.resolvedCoin || pos.symbol).toUpperCase();
+      const livePrice = livePrices[priceKey2];
       if (livePrice == null) continue;
       if (processedRef.current.has(`close-${pos.id}`)) continue;
 
@@ -153,7 +156,8 @@ export default function PositionManager({ pendingPositions, openPositions, close
   let connectedCount = 0;
 
   for (const pos of openPositions) {
-    const livePrice = livePrices[pos.symbol.toUpperCase()];
+    const pk = (pos.resolvedCoin || pos.symbol).toUpperCase();
+    const livePrice = livePrices[pk];
     if (livePrice == null) continue;
     connectedCount++;
     const posSize = pos.amount * pos.leverage;
@@ -242,7 +246,7 @@ export default function PositionManager({ pendingPositions, openPositions, close
             <PendingPositionRow
               key={pos.id}
               position={pos}
-              livePrice={livePrices[pos.symbol.toUpperCase()] ?? null}
+              livePrice={livePrices[(pos.resolvedCoin || pos.symbol).toUpperCase()] ?? null}
               onRemove={onRemove}
             />
           ))}
@@ -257,7 +261,7 @@ export default function PositionManager({ pendingPositions, openPositions, close
             <OpenPositionRow
               key={pos.id}
               position={pos}
-              livePrice={livePrices[pos.symbol.toUpperCase()] ?? null}
+              livePrice={livePrices[(pos.resolvedCoin || pos.symbol).toUpperCase()] ?? null}
               now={now}
               onRemove={onRemove}
               onClose={onClose}

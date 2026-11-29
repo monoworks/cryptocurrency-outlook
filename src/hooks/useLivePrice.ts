@@ -132,77 +132,137 @@ export function useLivePrice(symbol: string | null): number | null {
  * 複数シンボルのリアルタイム価格を1つの allMids subscription で取得するフック。
  * PositionManager / AnalysisHistory 用。
  * キーは元のシンボル形式で返す（既存コンポーネント互換）。
- * 注: HIP-3アセットはこのフックではサポートされません。
+ * 暗号通貨: WebSocket (allMids)、HIP-3 (株式/コモディティ等): RESTポーリング。
  */
 export function useLivePrices(symbols: string[]): Record<string, number> {
   const [prices, setPrices] = useState<Record<string, number>>({});
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     if (symbols.length === 0) return;
 
     let unmounted = false;
 
-    // Filter out builder perps — they don't appear in allMids
-    const cryptoSymbols = symbols.filter((s) => !toCoin(s).includes(':'));
-    if (cryptoSymbols.length === 0) return;
-
-    // Build coin → original symbol mapping
-    const coinToSymbol: Record<string, string> = {};
-    for (const sym of cryptoSymbols) {
-      coinToSymbol[toCoin(sym)] = sym.toUpperCase();
+    const cryptoSymbols: string[] = [];
+    const builderSymbols: string[] = [];
+    for (const s of symbols) {
+      if (isBuilderPerp(toCoin(s))) {
+        builderSymbols.push(s);
+      } else {
+        cryptoSymbols.push(s);
+      }
     }
-    const coins = Object.keys(coinToSymbol);
 
-    function connect() {
-      if (unmounted) return;
-      const ws = new WebSocket(WS_URL);
-      wsRef.current = ws;
+    // --- HIP-3 builder perps: REST polling ---
+    if (builderSymbols.length > 0) {
+      const dexGroups: Record<string, string[]> = {};
+      for (const sym of builderSymbols) {
+        const coin = toCoin(sym);
+        const dex = coin.split(':')[0];
+        if (!dexGroups[dex]) dexGroups[dex] = [];
+        dexGroups[dex].push(sym);
+      }
 
-      ws.onopen = () => {
-        ws.send(JSON.stringify({
-          method: 'subscribe',
-          subscription: { type: 'allMids' },
-        }));
-      };
+      const pollBuilderPrices = async () => {
+        if (unmounted) return;
+        const updates: Record<string, number> = {};
 
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data);
-          if (msg.channel !== 'allMids') return;
-          const mids: Record<string, string> = msg.data?.mids;
-          if (!mids) return;
+        for (const [dex, syms] of Object.entries(dexGroups)) {
+          try {
+            const res = await fetch('https://api.hyperliquid.xyz/info', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ type: 'metaAndAssetCtxs', dex }),
+            });
+            if (!res.ok) continue;
+            const data = await res.json();
+            const meta = data[0];
+            const ctxs = data[1];
 
-          const updates: Record<string, number> = {};
-          for (const coin of coins) {
-            if (mids[coin]) {
-              updates[coinToSymbol[coin]] = parseFloat(mids[coin]);
+            for (const sym of syms) {
+              const coin = toCoin(sym);
+              const idx = meta?.universe?.findIndex((u: { name: string }) => u.name === coin);
+              if (idx !== undefined && idx >= 0 && ctxs[idx]) {
+                const midPx = parseFloat(ctxs[idx].midPx || ctxs[idx].markPx);
+                if (!isNaN(midPx)) {
+                  updates[sym.toUpperCase()] = midPx;
+                }
+              }
             }
+          } catch {
+            // ignore polling errors
           }
-          if (Object.keys(updates).length > 0) {
-            setPrices((prev) => ({ ...prev, ...updates }));
-          }
-        } catch {
-          // ignore
+        }
+
+        if (!unmounted && Object.keys(updates).length > 0) {
+          setPrices((prev) => ({ ...prev, ...updates }));
         }
       };
 
-      ws.onclose = () => {
-        if (!unmounted) {
-          reconnectTimer.current = setTimeout(connect, RECONNECT_DELAY);
-        }
-      };
-
-      ws.onerror = () => {
-        ws.close();
-      };
+      pollBuilderPrices();
+      pollTimer.current = setInterval(pollBuilderPrices, POLL_INTERVAL);
     }
 
-    connect();
+    // --- Regular crypto: WebSocket ---
+    if (cryptoSymbols.length > 0) {
+      const coinToSymbol: Record<string, string> = {};
+      for (const sym of cryptoSymbols) {
+        coinToSymbol[toCoin(sym)] = sym.toUpperCase();
+      }
+      const coins = Object.keys(coinToSymbol);
+
+      const connect = () => {
+        if (unmounted) return;
+        const ws = new WebSocket(WS_URL);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          ws.send(JSON.stringify({
+            method: 'subscribe',
+            subscription: { type: 'allMids' },
+          }));
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg.channel !== 'allMids') return;
+            const mids: Record<string, string> = msg.data?.mids;
+            if (!mids) return;
+
+            const updates: Record<string, number> = {};
+            for (const coin of coins) {
+              if (mids[coin]) {
+                updates[coinToSymbol[coin]] = parseFloat(mids[coin]);
+              }
+            }
+            if (Object.keys(updates).length > 0) {
+              setPrices((prev) => ({ ...prev, ...updates }));
+            }
+          } catch {
+            // ignore
+          }
+        };
+
+        ws.onclose = () => {
+          if (!unmounted) {
+            reconnectTimer.current = setTimeout(connect, RECONNECT_DELAY);
+          }
+        };
+
+        ws.onerror = () => {
+          ws.close();
+        };
+      };
+
+      connect();
+    }
 
     return () => {
       unmounted = true;
+      if (pollTimer.current) clearInterval(pollTimer.current);
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
       if (wsRef.current) {
         wsRef.current.onclose = null;

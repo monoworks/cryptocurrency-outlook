@@ -5,7 +5,7 @@ export const TRADING_STYLE_CONFIGS: Record<TradingStyle, TradingStyleConfig> = {
     style: 'scalping',
     label: 'スキャルピング',
     timeframes: ['5m', '15m', '1h'],
-    weights: { '5m': 1, '15m': 2, '1h': 4, '4h': 0, '1d': 0 },
+    weights: { '1m': 0, '5m': 1, '15m': 2, '1h': 4, '4h': 0, '1d': 0 },
     roles: {
       environment: '1h',
       setup: '15m',
@@ -21,7 +21,7 @@ export const TRADING_STYLE_CONFIGS: Record<TradingStyle, TradingStyleConfig> = {
     style: 'day_trade',
     label: 'デイトレード',
     timeframes: ['5m', '15m', '1h', '4h'],
-    weights: { '5m': 1, '15m': 1.5, '1h': 2, '4h': 4, '1d': 0 },
+    weights: { '1m': 0, '5m': 1, '15m': 1.5, '1h': 2, '4h': 4, '1d': 0 },
     roles: {
       environment: '4h',
       setup: '1h',
@@ -37,7 +37,7 @@ export const TRADING_STYLE_CONFIGS: Record<TradingStyle, TradingStyleConfig> = {
     style: 'swing',
     label: 'スイング',
     timeframes: ['15m', '1h', '4h', '1d'],
-    weights: { '5m': 0, '15m': 1.5, '1h': 2, '4h': 3, '1d': 4 },
+    weights: { '1m': 0, '5m': 0, '15m': 1.5, '1h': 2, '4h': 3, '1d': 4 },
     roles: {
       environment: '1d',
       setup: '4h',

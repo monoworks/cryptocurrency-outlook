@@ -16,6 +16,7 @@ import {
 import { PriceLevel, VolumeProfileAnalysis } from '@/lib/types';
 import { VrvpPrimitive } from './VrvpPrimitive';
 import { calcVwapSeries } from '@/lib/indicators';
+import { MFI } from 'technicalindicators';
 
 type Interval = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
 
@@ -92,7 +93,7 @@ function toCoin(symbol: string): string {
   return symbol.replace(/USDT$/i, '');
 }
 
-type OverlayToggle = 'sr' | 'vrvp' | 'vwap';
+type OverlayToggle = 'sr' | 'vrvp' | 'vwap' | 'mfi';
 
 export default function HyperliquidChart({ symbol, levels, volumeProfile }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -110,6 +111,9 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
 
   const vrvpPrimitiveRef = useRef<VrvpPrimitive | null>(null);
   const vwapSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const mfiSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const mfiOverheatHighRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const mfiOverheatLowRef = useRef<ISeriesApi<'Line'> | null>(null);
 
   const allCandlesRef = useRef<KlineData[]>([]);
   const loadingMoreRef = useRef(false);
@@ -191,6 +195,44 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
     vwapSeriesRef.current = vwapSeries;
     // Initially hidden
     vwapSeries.applyOptions({ visible: false });
+
+    // MFI line series (separate scale 0-100)
+    const mfiSeries = chart.addSeries(LineSeries, {
+      color: 'rgba(168, 85, 247, 0.9)',
+      lineWidth: 2,
+      priceScaleId: 'mfi',
+      lastValueVisible: true,
+      priceLineVisible: false,
+      title: 'MFI',
+    });
+    chart.priceScale('mfi').applyOptions({
+      scaleMargins: { top: 0.8, bottom: 0 },
+      visible: false,
+    });
+    mfiSeries.applyOptions({ visible: false });
+    mfiSeriesRef.current = mfiSeries;
+
+    const mfiHigh = chart.addSeries(LineSeries, {
+      color: 'rgba(239, 68, 68, 0.3)',
+      lineWidth: 1,
+      lineStyle: 2,
+      priceScaleId: 'mfi',
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    mfiHigh.applyOptions({ visible: false });
+    mfiOverheatHighRef.current = mfiHigh;
+
+    const mfiLow = chart.addSeries(LineSeries, {
+      color: 'rgba(34, 197, 94, 0.3)',
+      lineWidth: 1,
+      lineStyle: 2,
+      priceScaleId: 'mfi',
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    mfiLow.applyOptions({ visible: false });
+    mfiOverheatLowRef.current = mfiLow;
 
     // Attach VRVP primitive to candle series
     const vrvpPrimitive = new VrvpPrimitive();
@@ -282,6 +324,49 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
   useEffect(() => {
     updateVwap();
   }, [updateVwap]);
+
+  // MFI overlay — show/hide and update data
+  const updateMfi = useCallback(() => {
+    const ms = mfiSeriesRef.current;
+    const mh = mfiOverheatHighRef.current;
+    const ml = mfiOverheatLowRef.current;
+    const chart = chartRef.current;
+    if (!ms || !mh || !ml || !chart) return;
+
+    if (overlays.has('mfi') && allCandlesRef.current.length > 15) {
+      const candles = allCandlesRef.current;
+      const high = candles.map(c => c.high);
+      const low = candles.map(c => c.low);
+      const close = candles.map(c => c.close);
+      const volume = candles.map(c => c.volume);
+      const mfiValues = MFI.calculate({ high, low, close, volume, period: 14 });
+
+      const offset = candles.length - mfiValues.length;
+      const mfiData = mfiValues.map((v, i) => ({
+        time: toJST(candles[i + offset].time),
+        value: v,
+      }));
+
+      ms.setData(mfiData);
+      ms.applyOptions({ visible: true });
+      chart.priceScale('mfi').applyOptions({ visible: true });
+
+      const thresholdData = mfiData.map(d => ({ time: d.time }));
+      mh.setData(thresholdData.map(d => ({ ...d, value: 80 })));
+      ml.setData(thresholdData.map(d => ({ ...d, value: 20 })));
+      mh.applyOptions({ visible: true });
+      ml.applyOptions({ visible: true });
+    } else {
+      ms.applyOptions({ visible: false });
+      mh.applyOptions({ visible: false });
+      ml.applyOptions({ visible: false });
+      chart.priceScale('mfi').applyOptions({ visible: false });
+    }
+  }, [overlays]);
+
+  useEffect(() => {
+    updateMfi();
+  }, [updateMfi]);
 
   // Load older data
   const loadOlderData = useCallback(async () => {
@@ -517,6 +602,16 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
             }`}
           >
             VWAP
+          </button>
+          <button
+            onClick={() => toggleOverlay('mfi')}
+            className={`px-2 py-1 text-xs rounded transition-colors ${
+              overlays.has('mfi')
+                ? 'bg-purple-600 text-white'
+                : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+            }`}
+          >
+            MFI
           </button>
           <span className="w-px bg-gray-600 mx-0.5" />
           {/* Interval buttons */}
