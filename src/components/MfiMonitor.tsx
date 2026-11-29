@@ -209,54 +209,56 @@ export default function MfiMonitor() {
         </div>
       </div>
 
-      {/* 15m MFI Condition */}
-      <div className="bg-gray-750 rounded p-2 mb-3">
-        <div className="flex items-center gap-4 text-sm">
-          <span className="text-gray-400 w-16">15分足</span>
-          <span className="text-gray-300">
-            MFI {latestMfi !== null ? latestMfi.toFixed(1) : '--'}
-          </span>
-          <span className={`px-1.5 py-0.5 rounded text-xs ${
-            latestMfi !== null && latestMfi < 20
-              ? 'text-green-400 bg-green-900/30'
-              : latestMfi !== null && latestMfi > 80
-              ? 'text-red-400 bg-red-900/30'
-              : 'text-gray-500 bg-gray-700/30'
-          }`}>
-            {latestMfi !== null && latestMfi < 20 ? '売られすぎ（LONG候補）'
-              : latestMfi !== null && latestMfi > 80 ? '買われすぎ（SHORT候補）'
-              : '中立'}
-          </span>
+      {/* Condition Checklist — always visible */}
+      <div className="bg-gray-750 rounded-lg p-3 mb-3">
+        <div className="text-xs text-gray-500 mb-2 font-medium">判定条件</div>
+        <div className="space-y-1.5">
+          {/* 15m surge */}
+          <ConditionRow
+            label="15分足"
+            condition="急変 ≥ $500"
+            met={currentState.surgeEvent !== null}
+            detail={currentState.surgeEvent
+              ? `${currentState.surgeEvent.direction === 'up' ? '急騰' : '急落'} $${fmt(currentState.surgeEvent.surgeWidth)}${currentState.surgeEvent.isLargeScale ? ' (大規模)' : ''}`
+              : undefined}
+          />
+          {/* 15m MFI overheat */}
+          <ConditionRow
+            label="15分足"
+            condition={currentState.surgeEvent?.direction === 'up' ? 'MFI > 80' : 'MFI < 20'}
+            met={latestMfi !== null && (latestMfi < 20 || latestMfi > 80)}
+            detail={latestMfi !== null ? `MFI ${latestMfi.toFixed(1)}` : undefined}
+          />
+          {/* 5m reversal */}
+          <ConditionRow
+            label="5分足"
+            condition={currentState.surgeEvent?.direction === 'down'
+              ? 'MFI上向き + 安値切上げ'
+              : 'MFI下向き + 高値切下げ'}
+            met={currentState.mtfStatus?.tf5m.met ?? false}
+            detail={currentState.mtfStatus?.tf5m.description}
+            pending={!currentState.surgeEvent}
+          />
+          {/* 1m entry structure */}
+          <ConditionRow
+            label="1分足"
+            condition={currentState.surgeEvent?.direction === 'down'
+              ? 'HH + HL（高値安値切上げ）'
+              : 'LH + LL（高値安値切下げ）'}
+            met={currentState.mtfStatus?.tf1m.met ?? false}
+            detail={currentState.mtfStatus?.tf1m.description}
+            pending={currentState.state !== 'READY' && currentState.state !== 'ENTRY_CANDIDATE'}
+          />
+          {/* PR minimum */}
+          <ConditionRow
+            label="リスク"
+            condition="PR ≥ 2.0"
+            met={currentState.entrySetup?.prValid ?? false}
+            detail={currentState.entrySetup ? `PR ${currentState.entrySetup.pr.toFixed(2)}` : undefined}
+            pending={!currentState.entrySetup}
+          />
         </div>
       </div>
-
-      {/* 5m / 1m Conditions (visible when WATCH or READY or ENTRY_CANDIDATE) */}
-      {(isActive || currentState.state === 'READY' || currentState.state === 'ENTRY_CANDIDATE') && currentState.mtfStatus && (
-        <div className="space-y-1 mb-3">
-          <div className="bg-gray-750 rounded p-2">
-            <div className="flex items-center gap-4 text-sm">
-              <span className="text-gray-400 w-16">5分足</span>
-              <span className="text-gray-300">{currentState.mtfStatus.tf5m.description}</span>
-              <span className={`px-1.5 py-0.5 rounded text-xs ${
-                currentState.mtfStatus.tf5m.met ? 'text-cyan-400 bg-cyan-900/30' : 'text-gray-500 bg-gray-700/30'
-              }`}>
-                {currentState.mtfStatus.tf5m.met ? '確認' : '未成立'}
-              </span>
-            </div>
-          </div>
-          <div className="bg-gray-750 rounded p-2">
-            <div className="flex items-center gap-4 text-sm">
-              <span className="text-gray-400 w-16">1分足</span>
-              <span className="text-gray-300">{currentState.mtfStatus.tf1m.description}</span>
-              <span className={`px-1.5 py-0.5 rounded text-xs ${
-                currentState.mtfStatus.tf1m.met ? 'text-cyan-400 bg-cyan-900/30' : 'text-gray-500 bg-gray-700/30'
-              }`}>
-                {currentState.mtfStatus.tf1m.met ? '成立' : '未成立'}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Entry Setup (visible when ENTRY_CANDIDATE or READY with setup) */}
       {currentState.entrySetup && (currentState.state === 'ENTRY_CANDIDATE' || currentState.state === 'READY') && (
@@ -405,6 +407,35 @@ function SurgeRow({ surge }: { surge: SurgeEvent }) {
           ℹ️
         </span>
       )}
+    </div>
+  );
+}
+
+function ConditionRow({ label, condition, met, detail, pending }: {
+  label: string;
+  condition: string;
+  met: boolean;
+  detail?: string;
+  pending?: boolean;
+}) {
+  const icon = pending ? '○' : met ? '●' : '○';
+  const iconColor = pending ? 'text-gray-600' : met ? 'text-cyan-400' : 'text-gray-500';
+  const textColor = pending ? 'text-gray-600' : met ? 'text-white' : 'text-gray-400';
+  const badgeStyle = pending
+    ? 'text-gray-600 bg-gray-800/50'
+    : met
+    ? 'text-cyan-400 bg-cyan-900/30'
+    : 'text-gray-500 bg-gray-700/30';
+
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      <span className={`${iconColor} text-sm w-4 text-center`}>{icon}</span>
+      <span className="text-gray-500 w-12 shrink-0">{label}</span>
+      <span className={`${textColor}`}>{condition}</span>
+      {detail && <span className="text-gray-400 ml-auto font-mono">{detail}</span>}
+      <span className={`px-1.5 py-0.5 rounded shrink-0 ${badgeStyle}`}>
+        {pending ? '待機' : met ? '成立' : '未成立'}
+      </span>
     </div>
   );
 }
