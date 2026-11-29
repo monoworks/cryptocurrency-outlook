@@ -1,0 +1,124 @@
+import { OHLCV } from './types';
+import { SurgeEvent, MfiSettings, DEFAULT_MFI_SETTINGS } from './mfi-types';
+import { getLatestMfi, calcSurgeAuxIndicators } from './mfi-calculator';
+
+let surgeCounter = 0;
+
+function generateSurgeId(): string {
+  surgeCounter++;
+  return `surge_${Date.now()}_${surgeCounter}`;
+}
+
+/**
+ * 15分足の急変を検出する。
+ *
+ * 仕様セクション4.2:
+ * - 検出足の直前終値を基準価格Bとする
+ * - 上方向: U=H−B、下方向: D=B−L
+ * - 閾値J以上の方向を急変として検出
+ * - 両方向が同時に閾値を満たす場合は方向不明として除外
+ * - 直前60分（15分足4本）に同じ閾値の急変がある場合は新規初動を発行しない
+ * - 検出足確定時に既にBまで戻った場合は取引対象外
+ */
+export function detectSurges(
+  candles: OHLCV[],
+  existingSurges: SurgeEvent[] = [],
+  settings: MfiSettings = DEFAULT_MFI_SETTINGS,
+): SurgeEvent[] {
+  if (candles.length < 2) return [];
+
+  const newSurges: SurgeEvent[] = [];
+  const dedupeWindowMs = settings.dedupeWindowMinutes * 60 * 1000;
+
+  for (let i = 1; i < candles.length; i++) {
+    const prev = candles[i - 1];
+    const curr = candles[i];
+    const basePrice = prev.close;
+
+    const upSurge = curr.high - basePrice;
+    const downSurge = basePrice - curr.low;
+
+    const isUpSurge = upSurge >= settings.surgeThreshold;
+    const isDownSurge = downSurge >= settings.surgeThreshold;
+
+    if (isUpSurge && isDownSurge) continue;
+    if (!isUpSurge && !isDownSurge) continue;
+
+    const direction = isUpSurge ? 'up' as const : 'down' as const;
+    const surgeWidth = isUpSurge ? upSurge : downSurge;
+    const isLargeScale = surgeWidth >= settings.largeScaleThreshold;
+
+    if (direction === 'down' && curr.close >= basePrice) continue;
+    if (direction === 'up' && curr.close <= basePrice) continue;
+
+    const candleTime = curr.time * 1000;
+    const allSurges = [...existingSurges, ...newSurges];
+    const isDuplicate = allSurges.some((s) => {
+      const timeDiff = Math.abs(candleTime - s.candleOpenTime);
+      return timeDiff < dedupeWindowMs && s.direction === direction;
+    });
+    if (isDuplicate) continue;
+
+    const candlesForMfi = candles.slice(0, i + 1);
+    const mfiAtDetection = getLatestMfi(candlesForMfi, settings.mfiPeriod);
+
+    const aux = calcSurgeAuxIndicators(
+      candlesForMfi, curr, direction, surgeWidth, basePrice,
+    );
+
+    newSurges.push({
+      id: generateSurgeId(),
+      detectedAt: Date.now(),
+      candleOpenTime: candleTime,
+      candleCloseTime: candleTime + 15 * 60 * 1000,
+      direction,
+      surgeWidth,
+      basePrice,
+      isLargeScale,
+      mfiAtDetection,
+      candle: curr,
+      aux,
+    });
+  }
+
+  return newSurges;
+}
+
+/**
+ * 最新の確定足のみから急変を検出する（リアルタイム監視用）。
+ * 既に検出済みの急変と重複しないようフィルタリングする。
+ */
+export function detectLatestSurge(
+  candles: OHLCV[],
+  existingSurges: SurgeEvent[] = [],
+  settings: MfiSettings = DEFAULT_MFI_SETTINGS,
+): SurgeEvent | null {
+  if (candles.length < settings.mfiPeriod + 2) return null;
+
+  const relevantCandles = candles.slice(-Math.max(settings.mfiPeriod + 2, 30));
+  const surges = detectSurges(relevantCandles, existingSurges, settings);
+
+  if (surges.length === 0) return null;
+  return surges[surges.length - 1];
+}
+
+/**
+ * MFI過熱条件を判定する。
+ *
+ * 仕様セクション5:
+ * - 急落: MFI(14) < 20 → LONG候補
+ * - 急騰: MFI(14) > 80 → SHORT候補
+ */
+export function checkMfiOverheat(
+  mfiValue: number | null,
+  surgeDirection: 'up' | 'down',
+  settings: MfiSettings = DEFAULT_MFI_SETTINGS,
+): boolean {
+  if (mfiValue === null) return false;
+
+  if (surgeDirection === 'down') {
+    return mfiValue < settings.mfiOverheatLow;
+  } else {
+    return mfiValue > settings.mfiOverheatHigh;
+  }
+}
