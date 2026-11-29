@@ -4,6 +4,7 @@ import {
   MtfStatus, EntrySetup,
 } from './mfi-types';
 import { checkMfiOverheat } from './mfi-surge-detector';
+import { saveState, loadState, clearState, markNotified, isNotified } from './mfi-state-store';
 
 const MAX_LOG_ENTRIES = 200;
 
@@ -15,6 +16,7 @@ let currentState: MfiStateEntry = {
   enteredAt: Date.now(),
   expiresAt: null,
 };
+let initialized = false;
 
 let logCounter = 0;
 
@@ -35,23 +37,31 @@ function addLogEntry(entry: Omit<MfiEventLogEntry, 'id' | 'timestamp'>): void {
 }
 
 /**
- * 現在の状態を取得する。
+ * コールドスタート時にRedisから状態を復元する。
  */
+export async function ensureInitialized(): Promise<void> {
+  if (initialized) return;
+  initialized = true;
+  const saved = await loadState();
+  if (saved) {
+    // 期限切れチェック
+    if (saved.expiresAt && Date.now() > saved.expiresAt) {
+      currentState = { state: 'WAIT', surgeEvent: null, mfi15m: null, enteredAt: Date.now(), expiresAt: null, invalidReason: '期限切れ（復元時）' };
+    } else {
+      currentState = saved;
+    }
+  }
+}
+
 export function getCurrentState(): MfiStateEntry {
   return { ...currentState };
 }
 
-/**
- * イベントログを取得する。
- */
 export function getEventLog(): MfiEventLogEntry[] {
   return [...eventLog];
 }
 
-/**
- * 状態をリセットする（テスト・再起動用）。
- */
-export function resetState(): void {
+export async function resetState(): Promise<void> {
   currentState = {
     state: 'WAIT',
     surgeEvent: null,
@@ -59,87 +69,121 @@ export function resetState(): void {
     enteredAt: Date.now(),
     expiresAt: null,
   };
+  eventLog = [];
+  await clearState();
+}
+
+export function dismissState(settings: MfiSettings = DEFAULT_MFI_SETTINGS): void {
+  if (currentState.state !== 'WAIT') {
+    transitionTo('WAIT', '手動リセット', settings);
+  }
 }
 
 /**
- * 急変イベントを処理し、状態遷移を行う。
- *
- * 仕様セクション5.1:
- * - WAIT → 急変＋MFI条件成立でWATCH_LONG/WATCH_SHORTへ
- * - 監視期限超過でEXPIREDへ
- * - 目標価格Bに到達、逆方向イベント成立でINVALIDへ
+ * 急変イベントを処理する。
+ * MFI判定は分離 — 急変は記録するが、MFI条件は別途 evaluateMfiCondition で判定。
  */
-export function processSurgeEvent(
+export async function processSurgeEvent(
   surge: SurgeEvent,
   settings: MfiSettings = DEFAULT_MFI_SETTINGS,
-): MfiStateEntry {
-  const isOverheated = checkMfiOverheat(surge.mfiAtDetection, surge.direction, settings);
-
+): Promise<MfiStateEntry> {
   addLogEntry({
     eventType: 'surge_detected',
     surgeEventId: surge.id,
     mfiValue: surge.mfiAtDetection,
     price: surge.candle.close,
-    reason: `急変検出: ${surge.direction === 'up' ? '急騰' : '急落'} $${surge.surgeWidth.toFixed(0)}, MFI=${surge.mfiAtDetection?.toFixed(1) ?? '不明'}, 過熱=${isOverheated ? '成立' : '未成立'}`,
+    reason: `急変検出: ${surge.direction === 'up' ? '急騰' : '急落'} $${surge.surgeWidth.toFixed(0)}, MFI=${surge.mfiAtDetection?.toFixed(1) ?? '不明'}`,
     settings,
   });
 
-  if (!isOverheated) return currentState;
-
-  if (currentState.state !== 'WAIT') {
-    if (currentState.surgeEvent) {
-      const isOppositeDirection = currentState.surgeEvent.direction !== surge.direction;
-      if (isOppositeDirection) {
-        transitionTo('INVALID', '逆方向イベント成立', settings);
-      }
+  // 急変は記録するが、MFI条件判定はevaluateMfiConditionに委譲
+  // 逆方向イベントで既存のWATCHを無効化
+  if (currentState.state !== 'WAIT' && currentState.surgeEvent) {
+    if (currentState.surgeEvent.direction !== surge.direction) {
+      transitionTo('INVALID', '逆方向イベント成立', settings);
     }
   }
 
-  const targetState: MfiState = surge.direction === 'down' ? 'WATCH_LONG' : 'WATCH_SHORT';
-  const timeoutMs = settings.watchTimeoutMinutes * 60 * 1000;
+  return { ...currentState };
+}
 
-  const prevState = currentState.state;
-  currentState = {
-    state: targetState,
-    surgeEvent: surge,
-    mfi15m: surge.mfiAtDetection,
-    enteredAt: Date.now(),
-    expiresAt: Date.now() + timeoutMs,
-  };
+/**
+ * 急変検知とMFI判定の分離: 毎回のポーリングで呼ばれる。
+ * 有効期限内の急変があり、現在のMFIが過熱域ならWATCHに遷移。
+ */
+export async function evaluateMfiCondition(
+  recentSurges: SurgeEvent[],
+  currentMfi: number | null,
+  currentPrice: number,
+  settings: MfiSettings = DEFAULT_MFI_SETTINGS,
+): Promise<MfiStateEntry> {
+  if (currentState.state !== 'WAIT') return { ...currentState };
 
-  addLogEntry({
-    eventType: 'state_change',
-    surgeEventId: surge.id,
-    fromState: prevState,
-    toState: targetState,
-    mfiValue: surge.mfiAtDetection,
-    price: surge.candle.close,
-    reason: `${targetState}開始: 急変幅$${surge.surgeWidth.toFixed(0)}, 目標$${surge.basePrice.toFixed(0)}`,
-    settings,
-  });
+  const now = Date.now();
+  const windowMs = settings.watchTimeoutMinutes * 60 * 1000;
+
+  // 有効期限内の急変を探し、現在のMFIが過熱域か判定
+  for (const surge of recentSurges) {
+    if (now - surge.candleOpenTime > windowMs) continue;
+
+    const isOverheated = checkMfiOverheat(currentMfi, surge.direction, settings);
+    if (!isOverheated) continue;
+
+    // 目標価格に既に到達していないか確認
+    if (surge.direction === 'down' && currentPrice >= surge.basePrice) continue;
+    if (surge.direction === 'up' && currentPrice <= surge.basePrice) continue;
+
+    const targetState: MfiState = surge.direction === 'down' ? 'WATCH_LONG' : 'WATCH_SHORT';
+    const prevState = currentState.state;
+
+    currentState = {
+      state: targetState,
+      surgeEvent: surge,
+      mfi15m: currentMfi,
+      enteredAt: now,
+      expiresAt: surge.candleOpenTime + windowMs,
+    };
+
+    addLogEntry({
+      eventType: 'state_change',
+      surgeEventId: surge.id,
+      fromState: prevState,
+      toState: targetState,
+      mfiValue: currentMfi,
+      price: currentPrice,
+      reason: `${targetState}開始: 急変幅$${surge.surgeWidth.toFixed(0)}, MFI=${currentMfi?.toFixed(1)}, 目標$${surge.basePrice.toFixed(0)}`,
+      settings,
+    });
+
+    await saveState(currentState);
+    break;
+  }
 
   return { ...currentState };
 }
 
 /**
  * 定期的なチェックで状態を更新する。
- * - 期限切れの確認
- * - 目標価格到達の確認
- * - 5分足・1分足条件による状態遷移
  */
-export function tickState(
+export async function tickState(
   currentPrice: number,
   latestMfi: number | null,
   settings: MfiSettings = DEFAULT_MFI_SETTINGS,
   mtfStatus?: MtfStatus,
   entrySetup?: EntrySetup | null,
-): MfiStateEntry {
+): Promise<MfiStateEntry> {
   if (currentState.state === 'WAIT' || currentState.state === 'INVALID' || currentState.state === 'EXPIRED') {
+    // INVALID/EXPIREDは自動的にWAITに戻す
+    if (currentState.state === 'INVALID' || currentState.state === 'EXPIRED') {
+      currentState = { state: 'WAIT', surgeEvent: null, mfi15m: latestMfi, enteredAt: Date.now(), expiresAt: null };
+      await saveState(currentState);
+    }
     return { ...currentState };
   }
 
   if (currentState.expiresAt && Date.now() > currentState.expiresAt) {
     transitionTo('EXPIRED', '監視期限超過', settings);
+    await saveState(currentState);
     return { ...currentState };
   }
 
@@ -147,12 +191,15 @@ export function tickState(
     const target = currentState.surgeEvent.basePrice;
     const isWatchOrReady = currentState.state === 'WATCH_LONG' || currentState.state === 'WATCH_SHORT' || currentState.state === 'READY';
     if (isWatchOrReady) {
-      if ((currentState.state === 'WATCH_LONG' || (currentState.state === 'READY' && currentState.surgeEvent.direction === 'down')) && currentPrice >= target) {
+      const isLong = currentState.surgeEvent.direction === 'down';
+      if (isLong && currentPrice >= target) {
         transitionTo('INVALID', `目標価格$${target.toFixed(0)}に到達`, settings);
+        await saveState(currentState);
         return { ...currentState };
       }
-      if ((currentState.state === 'WATCH_SHORT' || (currentState.state === 'READY' && currentState.surgeEvent.direction === 'up')) && currentPrice <= target) {
+      if (!isLong && currentPrice <= target) {
         transitionTo('INVALID', `目標価格$${target.toFixed(0)}に到達`, settings);
+        await saveState(currentState);
         return { ...currentState };
       }
     }
@@ -181,7 +228,6 @@ export function tickState(
           currentState.candidateAt = Date.now();
           currentState.entrySetup = entrySetup;
           currentState.mtfStatus = mtfStatus;
-          candidateNotified = false;
         } else {
           currentState.entrySetup = entrySetup;
         }
@@ -195,26 +241,19 @@ export function tickState(
     }
   }
 
+  await saveState(currentState);
   return { ...currentState };
 }
 
-let candidateNotified = false;
-
-export function shouldNotifyCandidate(): boolean {
-  if (currentState.state === 'ENTRY_CANDIDATE' && !candidateNotified) {
-    candidateNotified = true;
-    return true;
-  }
-  return false;
-}
-
 /**
- * WATCH/READY状態からWAITに戻す（手動リセット）。
+ * ENTRY_CANDIDATE通知が必要か判定する（重複防止付き）。
  */
-export function dismissState(settings: MfiSettings = DEFAULT_MFI_SETTINGS): void {
-  if (currentState.state !== 'WAIT') {
-    transitionTo('WAIT', '手動リセット', settings);
-  }
+export async function shouldNotifyCandidate(): Promise<boolean> {
+  if (currentState.state !== 'ENTRY_CANDIDATE' || !currentState.surgeEvent) return false;
+  const alreadyNotified = await isNotified(currentState.surgeEvent.id);
+  if (alreadyNotified) return false;
+  await markNotified(currentState.surgeEvent.id);
+  return true;
 }
 
 function transitionTo(
