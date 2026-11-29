@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { MfiMonitorResult, MfiState, SurgeEvent } from '@/lib/mfi-types';
 
-const POLL_INTERVAL = 30_000;
+const POLL_INTERVAL = 10_000;
 
 function stateLabel(state: MfiState): { text: string; color: string; bg: string } {
   switch (state) {
@@ -418,7 +418,6 @@ function ConditionRow({ label, condition, met, detail, pending }: {
   detail?: string;
   pending?: boolean;
 }) {
-  const icon = pending ? '○' : met ? '●' : '○';
   const iconColor = pending ? 'text-gray-600' : met ? 'text-cyan-400' : 'text-gray-500';
   const textColor = pending ? 'text-gray-600' : met ? 'text-white' : 'text-gray-400';
   const badgeStyle = pending
@@ -428,14 +427,20 @@ function ConditionRow({ label, condition, met, detail, pending }: {
     : 'text-gray-500 bg-gray-700/30';
 
   return (
-    <div className="flex items-center gap-2 text-xs">
-      <span className={`${iconColor} text-sm w-4 text-center`}>{icon}</span>
-      <span className="text-gray-500 w-12 shrink-0">{label}</span>
-      <span className={`${textColor}`}>{condition}</span>
-      {detail && <span className="text-gray-400 ml-auto font-mono">{detail}</span>}
-      <span className={`px-1.5 py-0.5 rounded shrink-0 ${badgeStyle}`}>
-        {pending ? '待機' : met ? '成立' : '未成立'}
-      </span>
+    <div className="flex items-start gap-2 text-xs py-0.5">
+      <span className={`${iconColor} text-sm w-4 text-center mt-0.5`}>{pending ? '○' : met ? '●' : '○'}</span>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2">
+          <span className="text-gray-500 w-12 shrink-0">{label}</span>
+          <span className={`${textColor}`}>{condition}</span>
+          <span className={`px-1.5 py-0.5 rounded shrink-0 ${badgeStyle}`}>
+            {pending ? '待機' : met ? '成立' : '未成立'}
+          </span>
+        </div>
+        {detail && (
+          <div className="ml-14 text-gray-400 font-mono mt-0.5">{detail}</div>
+        )}
+      </div>
     </div>
   );
 }
