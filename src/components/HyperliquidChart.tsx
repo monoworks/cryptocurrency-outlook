@@ -395,31 +395,30 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
       title: '',
     });
 
-    // Sync time scales using visible logical range
+    // Sync time scales using time-based range (not logical index)
     const mainChart = chartRef.current;
     if (mainChart) {
       const mainTs = mainChart.timeScale();
       const mfiTs = mfiChart.timeScale();
       let syncing = false;
 
-      mainTs.subscribeVisibleLogicalRangeChange((range) => {
+      mainTs.subscribeVisibleTimeRangeChange((range) => {
         if (syncing || !range) return;
         syncing = true;
-        try { mfiTs.setVisibleLogicalRange(range); } catch { /* ignore */ }
+        try { mfiTs.setVisibleRange(range); } catch { /* ignore */ }
         syncing = false;
       });
-      mfiTs.subscribeVisibleLogicalRangeChange((range) => {
+      mfiTs.subscribeVisibleTimeRangeChange((range) => {
         if (syncing || !range) return;
         syncing = true;
-        try { mainTs.setVisibleLogicalRange(range); } catch { /* ignore */ }
+        try { mainTs.setVisibleRange(range); } catch { /* ignore */ }
         syncing = false;
       });
 
-      // Initial sync after a tick to ensure both charts are rendered
       setTimeout(() => {
-        const range = mainTs.getVisibleLogicalRange();
+        const range = mainTs.getVisibleRange();
         if (range) {
-          try { mfiTs.setVisibleLogicalRange(range); } catch { /* ignore */ }
+          try { mfiTs.setVisibleRange(range); } catch { /* ignore */ }
         }
       }, 100);
     }
