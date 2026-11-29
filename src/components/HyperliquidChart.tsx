@@ -111,6 +111,8 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
 
   const vrvpPrimitiveRef = useRef<VrvpPrimitive | null>(null);
   const vwapSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const mfiContainerRef = useRef<HTMLDivElement>(null);
+  const mfiChartRef = useRef<IChartApi | null>(null);
   const mfiSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const mfiOverheatHighRef = useRef<ISeriesApi<'Line'> | null>(null);
   const mfiOverheatLowRef = useRef<ISeriesApi<'Line'> | null>(null);
@@ -195,50 +197,6 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
     vwapSeriesRef.current = vwapSeries;
     // Initially hidden
     vwapSeries.applyOptions({ visible: false });
-
-    // MFI line series — dedicated panel below price, above volume
-    const mfiScaleOpts = {
-      priceScaleId: 'mfi' as const,
-      autoscaleInfoProvider: () => ({
-        priceRange: { minValue: 0, maxValue: 100 },
-      }),
-    };
-    const mfiSeries = chart.addSeries(LineSeries, {
-      color: 'rgba(168, 85, 247, 0.9)',
-      lineWidth: 2,
-      lastValueVisible: true,
-      priceLineVisible: false,
-      title: 'MFI',
-      ...mfiScaleOpts,
-    });
-    chart.priceScale('mfi').applyOptions({
-      scaleMargins: { top: 0.55, bottom: 0.08 },
-      visible: false,
-    });
-    mfiSeries.applyOptions({ visible: false });
-    mfiSeriesRef.current = mfiSeries;
-
-    const mfiHigh = chart.addSeries(LineSeries, {
-      color: 'rgba(239, 68, 68, 0.5)',
-      lineWidth: 1,
-      lineStyle: 2,
-      lastValueVisible: false,
-      priceLineVisible: false,
-      ...mfiScaleOpts,
-    });
-    mfiHigh.applyOptions({ visible: false });
-    mfiOverheatHighRef.current = mfiHigh;
-
-    const mfiLow = chart.addSeries(LineSeries, {
-      color: 'rgba(34, 197, 94, 0.5)',
-      lineWidth: 1,
-      lineStyle: 2,
-      lastValueVisible: false,
-      priceLineVisible: false,
-      ...mfiScaleOpts,
-    });
-    mfiLow.applyOptions({ visible: false });
-    mfiOverheatLowRef.current = mfiLow;
 
     // Attach VRVP primitive to candle series
     const vrvpPrimitive = new VrvpPrimitive();
@@ -331,64 +289,150 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
     updateVwap();
   }, [updateVwap]);
 
-  // MFI overlay — show/hide and update data
-  const updateMfi = useCallback(() => {
-    const ms = mfiSeriesRef.current;
-    const mh = mfiOverheatHighRef.current;
-    const ml = mfiOverheatLowRef.current;
-    const chart = chartRef.current;
-    if (!ms || !mh || !ml || !chart) return;
-
-    if (overlays.has('mfi') && allCandlesRef.current.length > 15) {
-      const candles = allCandlesRef.current;
-      const high = candles.map(c => c.high);
-      const low = candles.map(c => c.low);
-      const close = candles.map(c => c.close);
-      const volume = candles.map(c => c.volume);
-      const mfiValues = MFI.calculate({ high, low, close, volume, period: 14 });
-
-      const offset = candles.length - mfiValues.length;
-      const mfiData = mfiValues.map((v, i) => ({
-        time: toJST(candles[i + offset].time),
-        value: v,
-      }));
-
-      ms.setData(mfiData);
-      ms.applyOptions({ visible: true });
-      chart.priceScale('mfi').applyOptions({ visible: true });
-
-      // Shrink price chart to make room for MFI panel below
-      chart.priceScale('right').applyOptions({
-        scaleMargins: { top: 0.02, bottom: 0.50 },
-      });
-      chart.priceScale('volume').applyOptions({
-        scaleMargins: { top: 0.93, bottom: 0 },
-      });
-
-      const thresholdData = mfiData.map(d => ({ time: d.time }));
-      mh.setData(thresholdData.map(d => ({ ...d, value: 80 })));
-      ml.setData(thresholdData.map(d => ({ ...d, value: 20 })));
-      mh.applyOptions({ visible: true });
-      ml.applyOptions({ visible: true });
-    } else {
-      ms.applyOptions({ visible: false });
-      mh.applyOptions({ visible: false });
-      ml.applyOptions({ visible: false });
-      chart.priceScale('mfi').applyOptions({ visible: false });
-
-      // Restore price chart to full size
-      chart.priceScale('right').applyOptions({
-        scaleMargins: { top: 0.02, bottom: 0.22 },
-      });
-      chart.priceScale('volume').applyOptions({
-        scaleMargins: { top: 0.8, bottom: 0 },
-      });
-    }
-  }, [overlays]);
-
+  // MFI — separate chart below the main chart
   useEffect(() => {
-    updateMfi();
-  }, [updateMfi]);
+    if (!overlays.has('mfi') || allCandlesRef.current.length < 16) {
+      if (mfiChartRef.current) {
+        mfiChartRef.current.remove();
+        mfiChartRef.current = null;
+        mfiSeriesRef.current = null;
+        mfiOverheatHighRef.current = null;
+        mfiOverheatLowRef.current = null;
+      }
+      return;
+    }
+
+    const container = mfiContainerRef.current;
+    if (!container) return;
+
+    const candles = allCandlesRef.current;
+    const high = candles.map(c => c.high);
+    const low = candles.map(c => c.low);
+    const close = candles.map(c => c.close);
+    const volume = candles.map(c => c.volume);
+    const mfiValues = MFI.calculate({ high, low, close, volume, period: 14 });
+    const offset = candles.length - mfiValues.length;
+    const mfiData = mfiValues.map((v, i) => ({
+      time: toJST(candles[i + offset].time),
+      value: v,
+    }));
+
+    if (mfiChartRef.current) {
+      mfiSeriesRef.current?.setData(mfiData);
+      const thData = mfiData.map(d => ({ time: d.time }));
+      mfiOverheatHighRef.current?.setData(thData.map(d => ({ ...d, value: 80 })));
+      mfiOverheatLowRef.current?.setData(thData.map(d => ({ ...d, value: 20 })));
+      return;
+    }
+
+    const mfiChart = createChart(container, {
+      layout: {
+        background: { type: ColorType.Solid, color: '#1a1a2e' },
+        textColor: '#d1d5db',
+      },
+      grid: {
+        vertLines: { color: '#2a2a4a' },
+        horzLines: { color: '#2a2a4a' },
+      },
+      width: container.clientWidth,
+      height: 150,
+      timeScale: {
+        timeVisible: true,
+        secondsVisible: false,
+        borderColor: '#2a2a4a',
+        visible: false,
+      },
+      rightPriceScale: {
+        borderColor: '#2a2a4a',
+        autoScale: false,
+      },
+      crosshair: { mode: 0 },
+      localization: {
+        timeFormatter: (time: number) => {
+          const d = new Date(time * 1000);
+          const hh = String(d.getUTCHours()).padStart(2, '0');
+          const min = String(d.getUTCMinutes()).padStart(2, '0');
+          return `${hh}:${min}`;
+        },
+      },
+    });
+
+    const mfiLine = mfiChart.addSeries(LineSeries, {
+      color: 'rgba(168, 85, 247, 0.9)',
+      lineWidth: 2,
+      lastValueVisible: true,
+      priceLineVisible: false,
+      title: 'MFI',
+      autoscaleInfoProvider: () => ({
+        priceRange: { minValue: 0, maxValue: 100 },
+      }),
+    });
+    mfiLine.setData(mfiData);
+
+    const mfiHigh = mfiChart.addSeries(LineSeries, {
+      color: 'rgba(239, 68, 68, 0.5)',
+      lineWidth: 1,
+      lineStyle: 2,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      autoscaleInfoProvider: () => ({
+        priceRange: { minValue: 0, maxValue: 100 },
+      }),
+    });
+    const thData = mfiData.map(d => ({ time: d.time }));
+    mfiHigh.setData(thData.map(d => ({ ...d, value: 80 })));
+
+    const mfiLow = mfiChart.addSeries(LineSeries, {
+      color: 'rgba(34, 197, 94, 0.5)',
+      lineWidth: 1,
+      lineStyle: 2,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      autoscaleInfoProvider: () => ({
+        priceRange: { minValue: 0, maxValue: 100 },
+      }),
+    });
+    mfiLow.setData(thData.map(d => ({ ...d, value: 20 })));
+
+    // Sync time scales
+    const mainChart = chartRef.current;
+    if (mainChart) {
+      const mainTs = mainChart.timeScale();
+      const mfiTs = mfiChart.timeScale();
+      let syncing = false;
+      mainTs.subscribeVisibleLogicalRangeChange((range) => {
+        if (syncing || !range) return;
+        syncing = true;
+        mfiTs.setVisibleLogicalRange(range);
+        syncing = false;
+      });
+      mfiTs.subscribeVisibleLogicalRangeChange((range) => {
+        if (syncing || !range) return;
+        syncing = true;
+        mainTs.setVisibleLogicalRange(range);
+        syncing = false;
+      });
+      const currentRange = mainTs.getVisibleLogicalRange();
+      if (currentRange) mfiTs.setVisibleLogicalRange(currentRange);
+    }
+
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = entry.contentRect.width;
+        if (w > 0) mfiChart.applyOptions({ width: w });
+      }
+    });
+    ro.observe(container);
+
+    mfiChartRef.current = mfiChart;
+    mfiSeriesRef.current = mfiLine;
+    mfiOverheatHighRef.current = mfiHigh;
+    mfiOverheatLowRef.current = mfiLow;
+
+    return () => {
+      ro.disconnect();
+    };
+  }, [overlays, allCandlesRef.current.length]);
 
   // Load older data
   const loadOlderData = useCallback(async () => {
@@ -664,6 +708,15 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
           </div>
         )}
         <div ref={containerRef} />
+        {overlays.has('mfi') && (
+          <div className="border-t border-gray-600/50 mt-0">
+            <div className="flex items-center px-1 py-0.5 bg-[#1a1a2e]">
+              <span className="text-[10px] text-purple-400 font-medium">MFI(14)</span>
+              <span className="text-[10px] text-gray-600 ml-2">80: 買われすぎ / 20: 売られすぎ</span>
+            </div>
+            <div ref={mfiContainerRef} />
+          </div>
+        )}
       </div>
     </div>
   );
