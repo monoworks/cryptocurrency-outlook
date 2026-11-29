@@ -317,11 +317,9 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
       value: v,
     }));
 
-    if (mfiChartRef.current) {
-      mfiSeriesRef.current?.setData(mfiData);
-      const thData = mfiData.map(d => ({ time: d.time }));
-      mfiOverheatHighRef.current?.setData(thData.map(d => ({ ...d, value: 80 })));
-      mfiOverheatLowRef.current?.setData(thData.map(d => ({ ...d, value: 20 })));
+    if (mfiChartRef.current && mfiSeriesRef.current) {
+      const clampedUpdate = mfiData.map(d => ({ ...d, value: Math.max(0, Math.min(100, d.value)) }));
+      mfiSeriesRef.current.setData(clampedUpdate);
       return;
     }
 
@@ -335,7 +333,7 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
         horzLines: { color: '#2a2a4a' },
       },
       width: container.clientWidth,
-      height: 150,
+      height: 180,
       timeScale: {
         timeVisible: true,
         secondsVisible: false,
@@ -358,41 +356,39 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
     });
 
     const mfiLine = mfiChart.addSeries(LineSeries, {
-      color: 'rgba(168, 85, 247, 0.9)',
+      color: '#a855f7',
       lineWidth: 2,
       lastValueVisible: true,
       priceLineVisible: false,
       title: 'MFI',
-      autoscaleInfoProvider: () => ({
-        priceRange: { minValue: 0, maxValue: 100 },
-      }),
     });
-    mfiLine.setData(mfiData);
+    // Clamp MFI data to 0-100 and add anchor points to fix scale
+    const clampedData = mfiData.map(d => ({ ...d, value: Math.max(0, Math.min(100, d.value)) }));
+    if (clampedData.length > 0) {
+      clampedData[0] = { ...clampedData[0], value: clampedData[0].value };
+    }
+    mfiLine.setData(clampedData);
 
-    const mfiHigh = mfiChart.addSeries(LineSeries, {
-      color: 'rgba(239, 68, 68, 0.5)',
+    // Use createPriceLine for fixed 80/20 thresholds
+    mfiLine.createPriceLine({
+      price: 80,
+      color: 'rgba(239, 68, 68, 0.6)',
       lineWidth: 1,
       lineStyle: 2,
-      lastValueVisible: false,
-      priceLineVisible: false,
-      autoscaleInfoProvider: () => ({
-        priceRange: { minValue: 0, maxValue: 100 },
-      }),
+      axisLabelVisible: true,
+      title: '',
     });
-    const thData = mfiData.map(d => ({ time: d.time }));
-    mfiHigh.setData(thData.map(d => ({ ...d, value: 80 })));
-
-    const mfiLow = mfiChart.addSeries(LineSeries, {
-      color: 'rgba(34, 197, 94, 0.5)',
+    mfiLine.createPriceLine({
+      price: 20,
+      color: 'rgba(34, 197, 94, 0.6)',
       lineWidth: 1,
       lineStyle: 2,
-      lastValueVisible: false,
-      priceLineVisible: false,
-      autoscaleInfoProvider: () => ({
-        priceRange: { minValue: 0, maxValue: 100 },
-      }),
+      axisLabelVisible: true,
+      title: '',
     });
-    mfiLow.setData(thData.map(d => ({ ...d, value: 20 })));
+    // Anchor scale to 0-100
+    mfiLine.createPriceLine({ price: 0, color: 'transparent', lineWidth: 1, lineStyle: 0, axisLabelVisible: false, title: '' });
+    mfiLine.createPriceLine({ price: 100, color: 'transparent', lineWidth: 1, lineStyle: 0, axisLabelVisible: false, title: '' });
 
     // Sync time scales
     const mainChart = chartRef.current;
@@ -426,8 +422,6 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
 
     mfiChartRef.current = mfiChart;
     mfiSeriesRef.current = mfiLine;
-    mfiOverheatHighRef.current = mfiHigh;
-    mfiOverheatLowRef.current = mfiLow;
 
     return () => {
       ro.disconnect();
