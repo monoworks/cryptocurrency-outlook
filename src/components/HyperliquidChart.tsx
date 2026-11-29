@@ -196,7 +196,7 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
     // Initially hidden
     vwapSeries.applyOptions({ visible: false });
 
-    // MFI line series (separate scale 0-100)
+    // MFI line series — dedicated panel below price, above volume
     const mfiSeries = chart.addSeries(LineSeries, {
       color: 'rgba(168, 85, 247, 0.9)',
       lineWidth: 2,
@@ -206,32 +206,50 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
       title: 'MFI',
     });
     chart.priceScale('mfi').applyOptions({
-      scaleMargins: { top: 0.8, bottom: 0 },
-      visible: false,
+      scaleMargins: { top: 0.65, bottom: 0.15 },
+      visible: true,
+      alignLabels: true,
+      borderVisible: false,
+      autoScale: false,
     });
-    mfiSeries.applyOptions({ visible: false });
+    mfiSeries.applyOptions({
+      visible: false,
+      autoscaleInfoProvider: () => ({
+        priceRange: { minValue: 0, maxValue: 100 },
+      }),
+    });
     mfiSeriesRef.current = mfiSeries;
 
     const mfiHigh = chart.addSeries(LineSeries, {
-      color: 'rgba(239, 68, 68, 0.3)',
+      color: 'rgba(239, 68, 68, 0.4)',
       lineWidth: 1,
       lineStyle: 2,
       priceScaleId: 'mfi',
       lastValueVisible: false,
       priceLineVisible: false,
     });
-    mfiHigh.applyOptions({ visible: false });
+    mfiHigh.applyOptions({
+      visible: false,
+      autoscaleInfoProvider: () => ({
+        priceRange: { minValue: 0, maxValue: 100 },
+      }),
+    });
     mfiOverheatHighRef.current = mfiHigh;
 
     const mfiLow = chart.addSeries(LineSeries, {
-      color: 'rgba(34, 197, 94, 0.3)',
+      color: 'rgba(34, 197, 94, 0.4)',
       lineWidth: 1,
       lineStyle: 2,
       priceScaleId: 'mfi',
       lastValueVisible: false,
       priceLineVisible: false,
     });
-    mfiLow.applyOptions({ visible: false });
+    mfiLow.applyOptions({
+      visible: false,
+      autoscaleInfoProvider: () => ({
+        priceRange: { minValue: 0, maxValue: 100 },
+      }),
+    });
     mfiOverheatLowRef.current = mfiLow;
 
     // Attach VRVP primitive to candle series
@@ -351,6 +369,14 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
       ms.applyOptions({ visible: true });
       chart.priceScale('mfi').applyOptions({ visible: true });
 
+      // Shrink price chart to make room for MFI panel
+      chart.priceScale('right').applyOptions({
+        scaleMargins: { top: 0.02, bottom: 0.38 },
+      });
+      chart.priceScale('volume').applyOptions({
+        scaleMargins: { top: 0.88, bottom: 0 },
+      });
+
       const thresholdData = mfiData.map(d => ({ time: d.time }));
       mh.setData(thresholdData.map(d => ({ ...d, value: 80 })));
       ml.setData(thresholdData.map(d => ({ ...d, value: 20 })));
@@ -361,6 +387,14 @@ export default function HyperliquidChart({ symbol, levels, volumeProfile }: Prop
       mh.applyOptions({ visible: false });
       ml.applyOptions({ visible: false });
       chart.priceScale('mfi').applyOptions({ visible: false });
+
+      // Restore price chart to full size
+      chart.priceScale('right').applyOptions({
+        scaleMargins: { top: 0.02, bottom: 0.22 },
+      });
+      chart.priceScale('volume').applyOptions({
+        scaleMargins: { top: 0.8, bottom: 0 },
+      });
     }
   }, [overlays]);
 
