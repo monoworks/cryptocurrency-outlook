@@ -230,6 +230,91 @@ export default function MfiMonitor() {
         </div>
       </div>
 
+      {/* 5m / 1m Conditions (visible when WATCH or READY or ENTRY_CANDIDATE) */}
+      {(isActive || currentState.state === 'READY' || currentState.state === 'ENTRY_CANDIDATE') && currentState.mtfStatus && (
+        <div className="space-y-1 mb-3">
+          <div className="bg-gray-750 rounded p-2">
+            <div className="flex items-center gap-4 text-sm">
+              <span className="text-gray-400 w-16">5分足</span>
+              <span className="text-gray-300">{currentState.mtfStatus.tf5m.description}</span>
+              <span className={`px-1.5 py-0.5 rounded text-xs ${
+                currentState.mtfStatus.tf5m.met ? 'text-cyan-400 bg-cyan-900/30' : 'text-gray-500 bg-gray-700/30'
+              }`}>
+                {currentState.mtfStatus.tf5m.met ? '確認' : '未成立'}
+              </span>
+            </div>
+          </div>
+          <div className="bg-gray-750 rounded p-2">
+            <div className="flex items-center gap-4 text-sm">
+              <span className="text-gray-400 w-16">1分足</span>
+              <span className="text-gray-300">{currentState.mtfStatus.tf1m.description}</span>
+              <span className={`px-1.5 py-0.5 rounded text-xs ${
+                currentState.mtfStatus.tf1m.met ? 'text-cyan-400 bg-cyan-900/30' : 'text-gray-500 bg-gray-700/30'
+              }`}>
+                {currentState.mtfStatus.tf1m.met ? '成立' : '未成立'}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Entry Setup (visible when ENTRY_CANDIDATE or READY with setup) */}
+      {currentState.entrySetup && (currentState.state === 'ENTRY_CANDIDATE' || currentState.state === 'READY') && (
+        <div className={`rounded-lg p-3 mb-3 border ${
+          currentState.entrySetup.prValid
+            ? 'bg-cyan-900/20 border-cyan-700/30'
+            : 'bg-gray-700/30 border-gray-600/30'
+        }`}>
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-bold text-white">参考エントリー</span>
+            {!currentState.entrySetup.isEntryFromQuote && (
+              <span className="text-xs text-yellow-500">※終値ベース</span>
+            )}
+          </div>
+          <div className="grid grid-cols-3 gap-3 text-sm mb-2">
+            <div>
+              <span className="text-gray-500 text-xs">参考価格 E</span>
+              <div className="text-white font-mono font-bold">${fmt(currentState.entrySetup.entryPrice)}</div>
+            </div>
+            <div>
+              <span className="text-gray-500 text-xs">目標 T</span>
+              <div className="text-green-400 font-mono font-bold">${fmt(currentState.entrySetup.targetPrice)}</div>
+            </div>
+            <div>
+              <span className="text-gray-500 text-xs">損切 S</span>
+              <div className="text-red-400 font-mono font-bold">${fmt(currentState.entrySetup.stopLoss)}</div>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3 text-sm">
+            <div>
+              <span className="text-gray-500 text-xs">PR</span>
+              <div className={`font-mono font-bold ${currentState.entrySetup.prValid ? 'text-cyan-400' : 'text-yellow-500'}`}>
+                {currentState.entrySetup.pr.toFixed(2)}
+                {!currentState.entrySetup.prValid && ' (下限未達)'}
+              </div>
+            </div>
+            <div>
+              <span className="text-gray-500 text-xs">利益幅</span>
+              <div className="text-green-400 font-mono">${fmt(currentState.entrySetup.profitWidth)}</div>
+            </div>
+            <div>
+              <span className="text-gray-500 text-xs">損失幅</span>
+              <div className="text-red-400 font-mono">${fmt(currentState.entrySetup.lossWidth)}</div>
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-gray-700/30 grid grid-cols-2 gap-3 text-xs">
+            <div>
+              <span className="text-gray-500">想定利益 ($5,000)</span>
+              <span className="text-green-400 font-mono ml-2">+${fmt(currentState.entrySetup.estimatedProfit, 1)}</span>
+            </div>
+            <div>
+              <span className="text-gray-500">想定損失</span>
+              <span className="text-red-400 font-mono ml-2">-${fmt(currentState.entrySetup.estimatedLoss, 1)}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Expandable sections */}
       <div className="space-y-2">
         {/* Recent Surges */}

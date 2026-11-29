@@ -46,6 +46,7 @@ async function fetchCandles(coin: string, interval: Timeframe, limit = 200): Pro
 
 // RANGE_LOOKBACK (must match src/lib/trend.ts)
 const RANGE_LOOKBACK: Record<Timeframe, number> = {
+  '1m': 60,
   '5m': 48,
   '15m': 32,
   '1h': 48,
@@ -55,6 +56,7 @@ const RANGE_LOOKBACK: Record<Timeframe, number> = {
 
 // SWING_LOOKBACK (must match src/lib/trend.ts)
 const SWING_LOOKBACK: Record<Timeframe, number> = {
+  '1m': 3,
   '5m': 5,
   '15m': 5,
   '1h': 8,
@@ -63,6 +65,7 @@ const SWING_LOOKBACK: Record<Timeframe, number> = {
 };
 
 const MIN_SWING_AMPLITUDE: Record<Timeframe, number> = {
+  '1m': 0.001,
   '5m': 0.003,
   '15m': 0.005,
   '1h': 0.01,

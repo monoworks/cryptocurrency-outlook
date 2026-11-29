@@ -1,5 +1,6 @@
 import { AnalysisResult, NewsArticle } from './types';
 import { filterUnnotified, markNotified } from './notified-store';
+import { MfiStateEntry } from './mfi-types';
 
 const TELEGRAM_API = 'https://api.telegram.org/bot';
 
@@ -262,6 +263,49 @@ export async function notifyPriceAlert(
       `<b>${a.symbol}</b>: $${fmt(a.prevPrice, 2)} → $${fmt(a.currentPrice, 2)} (${sign}${a.changePercent.toFixed(2)}%) ${arrow}`
     );
   }
+
+  return sendMessage(lines.join('\n'));
+}
+
+/**
+ * MFI急変監視のENTRY_CANDIDATE通知をTelegramに送信する。
+ * 仕様: 一度のみ通知、手動判断用。
+ */
+export async function notifyMfiCandidate(state: MfiStateEntry): Promise<boolean> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token || getChatIds().length === 0) return false;
+  if (state.state !== 'ENTRY_CANDIDATE' || !state.surgeEvent || !state.entrySetup) return false;
+
+  const surge = state.surgeEvent;
+  const setup = state.entrySetup;
+  const isLong = surge.direction === 'down';
+  const dirLabel = isLong ? '🟢 LONG候補' : '🔴 SHORT候補';
+
+  const lines: string[] = [
+    `<b>⚡ MFI急変 ${dirLabel}</b>`,
+    ``,
+    `📊 急変幅: <b>$${fmt(surge.surgeWidth)}</b>${surge.isLargeScale ? ' (大規模)' : ''}`,
+    `📈 MFI(14): <b>${surge.mfiAtDetection?.toFixed(1) ?? '--'}</b>`,
+    ``,
+    `📍 参考E: <b>$${fmt(setup.entryPrice)}</b>${setup.isEntryFromQuote ? '' : ' (終値)'}`,
+    `🎯 目標T: $${fmt(setup.targetPrice)}`,
+    `🛑 損切S: $${fmt(setup.stopLoss)}`,
+    `⚖️ PR: <b>${setup.pr.toFixed(2)}</b>`,
+    ``,
+    `💰 利益幅: $${fmt(setup.profitWidth)} / 損失幅: $${fmt(setup.lossWidth)}`,
+    `📊 想定損益: +$${fmt(setup.estimatedProfit, 1)} / -$${fmt(setup.estimatedLoss, 1)}`,
+  ];
+
+  if (state.mtfStatus) {
+    lines.push(``);
+    lines.push(`<b>判定状況:</b>`);
+    lines.push(`15分足: MFI ${state.mfi15m?.toFixed(1) ?? '--'} [成立]`);
+    lines.push(`5分足: ${state.mtfStatus.tf5m.description} [${state.mtfStatus.tf5m.met ? '確認' : '未成立'}]`);
+    lines.push(`1分足: ${state.mtfStatus.tf1m.description} [${state.mtfStatus.tf1m.met ? '成立' : '未成立'}]`);
+  }
+
+  lines.push(``);
+  lines.push(`⚠️ 仮想計算です。実際の注文はHyperliquidで行ってください。`);
 
   return sendMessage(lines.join('\n'));
 }

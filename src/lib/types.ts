@@ -19,7 +19,7 @@ export interface OHLCV {
   volume: number;
 }
 
-export type Timeframe = '5m' | '15m' | '1h' | '4h' | '1d';
+export type Timeframe = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
 
 export type TradingStyle = 'scalping' | 'day_trade' | 'swing';
 

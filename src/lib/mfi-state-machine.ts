@@ -1,6 +1,7 @@
 import {
   MfiState, MfiStateEntry, MfiEventLogEntry,
   SurgeEvent, MfiSettings, DEFAULT_MFI_SETTINGS,
+  MtfStatus, EntrySetup,
 } from './mfi-types';
 import { checkMfiOverheat } from './mfi-surge-detector';
 
@@ -124,11 +125,14 @@ export function processSurgeEvent(
  * 定期的なチェックで状態を更新する。
  * - 期限切れの確認
  * - 目標価格到達の確認
+ * - 5分足・1分足条件による状態遷移
  */
 export function tickState(
   currentPrice: number,
   latestMfi: number | null,
   settings: MfiSettings = DEFAULT_MFI_SETTINGS,
+  mtfStatus?: MtfStatus,
+  entrySetup?: EntrySetup | null,
 ): MfiStateEntry {
   if (currentState.state === 'WAIT' || currentState.state === 'INVALID' || currentState.state === 'EXPIRED') {
     return { ...currentState };
@@ -141,18 +145,67 @@ export function tickState(
 
   if (currentState.surgeEvent) {
     const target = currentState.surgeEvent.basePrice;
-    if (currentState.state === 'WATCH_LONG' && currentPrice >= target) {
-      transitionTo('INVALID', `目標価格$${target.toFixed(0)}に到達`, settings);
-      return { ...currentState };
-    }
-    if (currentState.state === 'WATCH_SHORT' && currentPrice <= target) {
-      transitionTo('INVALID', `目標価格$${target.toFixed(0)}に到達`, settings);
-      return { ...currentState };
+    const isWatchOrReady = currentState.state === 'WATCH_LONG' || currentState.state === 'WATCH_SHORT' || currentState.state === 'READY';
+    if (isWatchOrReady) {
+      if ((currentState.state === 'WATCH_LONG' || (currentState.state === 'READY' && currentState.surgeEvent.direction === 'down')) && currentPrice >= target) {
+        transitionTo('INVALID', `目標価格$${target.toFixed(0)}に到達`, settings);
+        return { ...currentState };
+      }
+      if ((currentState.state === 'WATCH_SHORT' || (currentState.state === 'READY' && currentState.surgeEvent.direction === 'up')) && currentPrice <= target) {
+        transitionTo('INVALID', `目標価格$${target.toFixed(0)}に到達`, settings);
+        return { ...currentState };
+      }
     }
   }
 
   currentState.mfi15m = latestMfi;
+  if (mtfStatus) currentState.mtfStatus = mtfStatus;
+  if (entrySetup !== undefined) currentState.entrySetup = entrySetup ?? undefined;
+
+  if (mtfStatus) {
+    const isWatch = currentState.state === 'WATCH_LONG' || currentState.state === 'WATCH_SHORT';
+    if (isWatch && mtfStatus.tf5m.met) {
+      transitionTo('READY', `5分足反転確認: ${mtfStatus.tf5m.description}`, settings);
+      currentState.readyAt = Date.now();
+      currentState.mtfStatus = mtfStatus;
+    }
+
+    if (currentState.state === 'READY') {
+      if (!mtfStatus.tf5m.met) {
+        const watchState = currentState.surgeEvent?.direction === 'down' ? 'WATCH_LONG' : 'WATCH_SHORT';
+        transitionTo(watchState as MfiState, '5分足条件崩壊 → WATCH復帰', settings);
+        currentState.mtfStatus = mtfStatus;
+      } else if (mtfStatus.tf1m.met && entrySetup) {
+        if (entrySetup.prValid) {
+          transitionTo('ENTRY_CANDIDATE', `1分足構造確認 + PR${entrySetup.pr.toFixed(2)}: E$${entrySetup.entryPrice.toFixed(0)} T$${entrySetup.targetPrice.toFixed(0)} S$${entrySetup.stopLoss.toFixed(0)}`, settings);
+          currentState.candidateAt = Date.now();
+          currentState.entrySetup = entrySetup;
+          currentState.mtfStatus = mtfStatus;
+          candidateNotified = false;
+        } else {
+          currentState.entrySetup = entrySetup;
+        }
+      }
+    }
+
+    if (currentState.state === 'ENTRY_CANDIDATE') {
+      if (!mtfStatus.tf5m.met || !mtfStatus.tf1m.met) {
+        transitionTo('INVALID', '候補後に条件崩壊', settings);
+      }
+    }
+  }
+
   return { ...currentState };
+}
+
+let candidateNotified = false;
+
+export function shouldNotifyCandidate(): boolean {
+  if (currentState.state === 'ENTRY_CANDIDATE' && !candidateNotified) {
+    candidateNotified = true;
+    return true;
+  }
+  return false;
 }
 
 /**

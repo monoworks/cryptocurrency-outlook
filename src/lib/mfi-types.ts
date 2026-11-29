@@ -34,6 +34,37 @@ export interface MfiStateEntry {
   enteredAt: number;
   expiresAt: number | null;
   invalidReason?: string;
+  readyAt?: number;
+  candidateAt?: number;
+  mtfStatus?: MtfStatus;
+  entrySetup?: EntrySetup;
+}
+
+export interface MtfStatus {
+  tf5m: TfCondition;
+  tf1m: TfCondition;
+}
+
+export interface TfCondition {
+  mfiTrending: boolean | null;
+  priceStructure: boolean | null;
+  mfiValue: number | null;
+  description: string;
+  met: boolean;
+}
+
+export interface EntrySetup {
+  entryPrice: number;
+  targetPrice: number;
+  stopLoss: number;
+  profitWidth: number;
+  lossWidth: number;
+  pr: number;
+  prValid: boolean;
+  quantity: number;
+  estimatedProfit: number;
+  estimatedLoss: number;
+  isEntryFromQuote: boolean;
 }
 
 export interface MfiMonitorResult {
@@ -75,6 +106,10 @@ export interface MfiSettings {
   mfiOverheatLow: number;
   watchTimeoutMinutes: number;
   dedupeWindowMinutes: number;
+  stopLossWidth: number;
+  prMinimum: number;
+  positionAmount: number;
+  maxHoldingHours: number;
 }
 
 export interface DataQualityInfo {
@@ -93,4 +128,8 @@ export const DEFAULT_MFI_SETTINGS: MfiSettings = {
   mfiOverheatLow: 20,
   watchTimeoutMinutes: 60,
   dedupeWindowMinutes: 60,
+  stopLossWidth: 750,
+  prMinimum: 2.0,
+  positionAmount: 5000,
+  maxHoldingHours: 12,
 };

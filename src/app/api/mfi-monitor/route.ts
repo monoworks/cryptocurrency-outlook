@@ -1,11 +1,15 @@
 import { NextResponse } from 'next/server';
-import { getKlines } from '@/lib/hyperliquid';
+import { getKlines, getOrderBookDepth } from '@/lib/hyperliquid';
 import { calcMfiSeries, getLatestMfi, calcRvwap, calcAtrValue } from '@/lib/mfi-calculator';
 import { detectLatestSurge } from '@/lib/mfi-surge-detector';
-import { getCurrentState, getEventLog, processSurgeEvent, tickState, resetState, dismissState } from '@/lib/mfi-state-machine';
+import { getCurrentState, getEventLog, processSurgeEvent, tickState, resetState, dismissState, shouldNotifyCandidate } from '@/lib/mfi-state-machine';
+import { analyzeMtfConditions, calcEntrySetup } from '@/lib/mfi-mtf-analyzer';
+import { notifyMfiCandidate } from '@/lib/telegram';
 import { MfiMonitorResult, MfiSettings, DEFAULT_MFI_SETTINGS, DataQualityInfo } from '@/lib/mfi-types';
 
-const CANDLE_COUNT = 100;
+const CANDLE_COUNT_15M = 100;
+const CANDLE_COUNT_5M = 100;
+const CANDLE_COUNT_1M = 100;
 const MIN_CANDLES = 20;
 const STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
@@ -34,23 +38,27 @@ export async function GET(request: Request) {
   };
 
   try {
-    const candles = await getKlines('BTC', '15m', CANDLE_COUNT);
+    const [candles15m, candles5m, candles1m] = await Promise.all([
+      getKlines('BTC', '15m', CANDLE_COUNT_15M),
+      getKlines('BTC', '5m', CANDLE_COUNT_5M),
+      getKlines('BTC', '1m', CANDLE_COUNT_1M),
+    ]);
 
-    if (!candles || candles.length < MIN_CANDLES) {
+    if (!candles15m || candles15m.length < MIN_CANDLES) {
       return NextResponse.json(
-        { error: 'Insufficient candle data', candleCount: candles?.length ?? 0 },
+        { error: 'Insufficient candle data', candleCount: candles15m?.length ?? 0 },
         { status: 503 },
       );
     }
 
-    const dataQuality = assessDataQuality(candles, settings);
-    const mfiSeries = calcMfiSeries(candles, settings.mfiPeriod);
-    const latestMfi = getLatestMfi(candles, settings.mfiPeriod);
-    const atr14 = calcAtrValue(candles, 14);
-    const rvwap = calcRvwap(candles, 24);
-    const latestPrice = candles[candles.length - 1].close;
+    const dataQuality = assessDataQuality(candles15m, settings);
+    const mfiSeries = calcMfiSeries(candles15m, settings.mfiPeriod);
+    const latestMfi = getLatestMfi(candles15m, settings.mfiPeriod);
+    const atr14 = calcAtrValue(candles15m, 14);
+    const rvwap = calcRvwap(candles15m, 24);
+    const latestPrice = candles15m[candles15m.length - 1].close;
 
-    const newSurge = detectLatestSurge(candles, recentSurgesCache, settings);
+    const newSurge = detectLatestSurge(candles15m, recentSurgesCache, settings);
     if (newSurge) {
       recentSurgesCache.push(newSurge);
       if (recentSurgesCache.length > MAX_RECENT_SURGES) {
@@ -59,7 +67,44 @@ export async function GET(request: Request) {
       processSurgeEvent(newSurge, settings);
     }
 
-    tickState(latestPrice, latestMfi, settings);
+    const state = getCurrentState();
+    const isWatching = state.state === 'WATCH_LONG' || state.state === 'WATCH_SHORT' || state.state === 'READY';
+
+    let mtfStatus = undefined;
+    let entrySetup = undefined;
+
+    if (isWatching && state.surgeEvent && candles5m.length > 0 && candles1m.length > 0) {
+      const direction = state.surgeEvent.direction === 'down' ? 'long' as const : 'short' as const;
+      const afterTimestamp = state.enteredAt;
+      const readyTimestamp = state.readyAt ?? state.enteredAt;
+
+      mtfStatus = analyzeMtfConditions(
+        candles5m, candles1m, direction,
+        state.state === 'READY' ? readyTimestamp : afterTimestamp,
+        settings,
+      );
+
+      if (mtfStatus.tf5m.met && mtfStatus.tf1m.met) {
+        let bestBid: number | null = null;
+        let bestAsk: number | null = null;
+        try {
+          const book = await getOrderBookDepth('BTC');
+          if (book.bids.length > 0) bestBid = book.bids[0][0];
+          if (book.asks.length > 0) bestAsk = book.asks[0][0];
+        } catch { /* ignore */ }
+
+        entrySetup = calcEntrySetup(direction, latestPrice, state.surgeEvent.basePrice, bestBid, bestAsk, settings);
+      }
+    }
+
+    tickState(latestPrice, latestMfi, settings, mtfStatus, entrySetup);
+
+    if (shouldNotifyCandidate()) {
+      const updatedState = getCurrentState();
+      notifyMfiCandidate(updatedState).catch((err) =>
+        console.error('[MFI Monitor] Telegram notification failed:', err)
+      );
+    }
 
     const result: MfiMonitorResult = {
       currentState: getCurrentState(),
